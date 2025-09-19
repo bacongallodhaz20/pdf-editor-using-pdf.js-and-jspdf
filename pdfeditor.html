@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF Editor - Multi-page with Zoom & Text Controls</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  .page-container {
+    position: relative;
+    margin-bottom: 20px;
+    display: inline-block;
+  }
+  .pdf-canvas {
+    border: 1px solid #dee2e6;
+    display: block;
+    max-width: 100%;
+    height: auto;
+  }
+  .drawing-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    cursor: crosshair;
+  }
+  .text-wrapper, .image-wrapper {
+    position: absolute;
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    z-index: 10;
+  }
+  .draggable-text {
+    cursor: move;
+    background: transparent;
+    font-weight: bold;
+    user-select: none;
+    outline: none;
+    min-width: 80px;
+    padding: 2px;
+    border: 1px solid transparent;
+  }
+  .draggable-text:hover {
+    border-color: #0d6efd;
+  }
+  .draggable-text[contenteditable="true"] {
+    border-color: #0d6efd;
+    box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.25);
+  }
+  .draggable-text.empty::before {
+    content: attr(data-placeholder);
+    color: #6c757d;
+    pointer-events: none;
+    font-style: italic;
+  }
+  .draggable-image {
+    cursor: move;
+    border: 2px solid transparent;
+    position: relative;
+  }
+  .draggable-image:hover {
+    border-color: #0d6efd;
+  }
+  .draggable-image.selected {
+    border-color: #0d6efd;
+  }
+  .resize-handle {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    background: #0d6efd;
+    border: 1px solid white;
+    cursor: nw-resize;
+    bottom: -5px;
+    right: -5px;
+    display: none;
+  }
+  .image-wrapper:hover .resize-handle,
+  .image-wrapper.selected .resize-handle {
+    display: block;
+  }
+  .delete-btn {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    font-size: 12px;
+    line-height: 1;
+    display: none;
+    position: absolute;
+    top: -10px;
+    right: -10px;
+    z-index: 11;
+    border-radius: 50%;
+  }
+  .text-wrapper:hover .delete-btn,
+  .image-wrapper:hover .delete-btn {
+    display: block;
+  }
+  .tool-controls {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    background: #fff;
+    border: 1px solid rgba(0, 0, 0, 0.175);
+    border-radius: 0.375rem;
+    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
+    padding: 0.75rem;
+    margin-top: 0.25rem;
+    min-width: 250px;
+    z-index: 1070;
+    display: none;
+  }
+  .tool-controls::before {
+    content: "";
+    position: absolute;
+    top: -0.5rem;
+    left: 1rem;
+    border-left: 0.5rem solid transparent;
+    border-right: 0.5rem solid transparent;
+    border-bottom: 0.5rem solid #fff;
+    filter: drop-shadow(0 -0.0625rem 0.0625rem rgba(0, 0, 0, 0.1));
+  }
+  .tool-controls.show {
+    display: block;
+    animation: popoverFadeIn 0.15s ease-out;
+  }
+  @keyframes popoverFadeIn {
+    from {
+      opacity: 0;
+      transform: translateY(-0.5rem);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .control-group {
+    margin-bottom: 0.75rem;
+  }
+  .control-group:last-child {
+    margin-bottom: 0;
+  }
+  .control-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #495057;
+    margin-bottom: 0.25rem;
+    display: block;
+  }
+  .btn-group-container {
+    position: relative;
+  }
+  @media (max-width: 768px) {
+    .container {
+      padding: 10px;
+    }
+    .btn-group {
+      flex-wrap: wrap;
+    }
+    .btn-sm {
+      font-size: 11px;
+      padding: 4px 8px;
+    }
+    .card-body {
+      padding: 15px;
+    }
+    .row.g-3 {
+      gap: 10px;
+    }
+    #pdfContainer {
+      padding: 10px;
+    }
+    .tool-controls {
+      min-width: 200px;
+    }
+  }
+  @media (max-width: 576px) {
+    .btn-group {
+      width: 100%;
+    }
+    .btn-group .btn {
+      flex: 1;
+    }
+    .col-auto {
+      width: 100%;
+    }
+    .tool-controls {
+      left: -50px;
+      min-width: 180px;
+    }
+  }
+</style>
+</head>
+<body class="bg-light">
+<div class="container-fluid py-2 py-md-4">
+  <div class="card mb-3 mb-md-4">
+    <div class="card-body">
+      <div class="row g-2 g-md-3 align-items-center">
+        <!-- File Input -->
+        <div class="col-12 col-md-4 col-lg-3">
+          <input type="file" id="fileInput" accept="application/pdf" class="form-control form-control-sm" />
+        </div>
+        
+        <!-- Zoom Controls -->
+        <div class="col-6 col-md-auto">
+          <div class="btn-group w-100" role="group">
+            <button id="zoomOut" class="btn btn-outline-secondary btn-sm">
+              <i class="bi bi-zoom-out"></i>
+            </button>
+            <button class="btn btn-outline-secondary btn-sm disabled">
+              <span id="zoomValue">100%</span>
+            </button>
+            <button id="zoomIn" class="btn btn-outline-secondary btn-sm">
+              <i class="bi bi-zoom-in"></i>
+            </button>
+          </div>
+        </div>
+        
+        <!-- Mode Buttons -->
+        <div class="col-12 col-md-auto">
+          <div class="btn-group w-100 btn-group-container" role="group">
+            <button id="drawMode" class="btn btn-outline-primary btn-sm">
+              <i class="bi bi-pencil"></i> <span class="d-none d-sm-inline">Draw</span>
+            </button>
+            <button id="eraseMode" class="btn btn-outline-danger btn-sm">
+              <i class="bi bi-eraser"></i> <span class="d-none d-sm-inline">Erase</span>
+            </button>
+            <button id="addTextMode" class="btn btn-outline-success btn-sm">
+              <i class="bi bi-type"></i> <span class="d-none d-sm-inline">Text</span>
+            </button>
+            <button id="addImageMode" class="btn btn-outline-info btn-sm">
+              <i class="bi bi-image"></i> <span class="d-none d-sm-inline">Image</span>
+            </button>
+            
+            <!-- Tool Controls Popovers -->
+            <div id="drawControls" class="tool-controls">
+              <div class="row g-3">
+                <div class="col-6">
+                  <div class="control-group">
+                    <label class="control-label">Color</label>
+                    <input type="color" id="drawColorInput" value="#FF0000" class="form-control form-control-sm">
+                  </div>
+                </div>
+                <div class="col-6">
+                  <div class="control-group">
+                    <label class="control-label">Size: <span id="drawSizeDisplay">2px</span></label>
+                    <input type="range" id="drawSizeInput" min="1" max="10" value="2" class="form-range">
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            <div id="textControls" class="tool-controls">
+              <div class="row g-3">
+                <div class="col-6">
+                  <div class="control-group">
+                    <label class="control-label">Color</label>
+                    <input type="color" id="textColorInput" value="#0000FF" class="form-control form-control-sm">
+                  </div>
+                </div>
+                <div class="col-6">
+                  <div class="control-group">
+                    <label class="control-label">Size: <span id="textSizeDisplay">16px</span></label>
+                    <input type="range" id="textSizeInput" min="8" max="48" value="16" class="form-range">
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            <div id="imageControls" class="tool-controls">
+              <div class="control-group">
+                <label class="control-label">Select Image</label>
+                <input type="file" id="imageInput" accept="image/*" class="form-control form-control-sm">
+              </div>
+            </div>
+          </div>
+        </div>
+        
+        <!-- Action Buttons -->
+        <div class="col-12 col-md-auto">
+          <div class="btn-group w-100" role="group">
+            <button id="clearCanvas" class="btn btn-warning btn-sm">
+              <i class="bi bi-trash"></i> <span class="d-none d-sm-inline">Clear</span>
+            </button>
+            <button id="exportPdf" class="btn btn-success btn-sm">
+              <i class="bi bi-download"></i> <span class="d-none d-sm-inline">Export</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="errorContainer"></div>
+  <div id="pdfContainer" class="bg-white shadow rounded p-2 p-md-4 text-center">
+    <div class="text-muted">
+      <i class="bi bi-file-earmark-pdf display-1"></i>
+      <p class="mt-2">Select a PDF file to start editing</p>
+    </div>
+  </div>
+</div>
+
+<script>
+// Set PDF.js worker
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+$(function(){
+  let pdfDoc = null, scale = 1.0;
+  let activeMode = null, drawing = false, currentLine = null;
+  let drawingData = {}, textData = {}, imageData = {};
+  let currentDrawColor = '#FF0000', currentDrawSize = 2;
+  let currentTextColor = '#0000FF', currentTextSize = 16;
+  let selectedImage = null;
+
+  function showError(message) {
+    $('#errorContainer').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
+      <i class="bi bi-exclamation-triangle"></i> ${message}
+      <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>`);
+  }
+
+  function updateToolbarUI(){
+    // Hide all control containers
+    $('.tool-controls').removeClass('show');
+
+    // Reset all buttons
+    $('#drawMode, #eraseMode, #addTextMode, #addImageMode').removeClass('btn-primary btn-danger btn-success btn-info')
+      .addClass('btn-outline-primary btn-outline-danger btn-outline-success btn-outline-info');
+    $('#drawMode').removeClass('btn-outline-danger btn-outline-success btn-outline-info').addClass('btn-outline-primary');
+    $('#eraseMode').removeClass('btn-outline-primary btn-outline-success btn-outline-info').addClass('btn-outline-danger');
+    $('#addTextMode').removeClass('btn-outline-primary btn-outline-danger btn-outline-info').addClass('btn-outline-success');
+    $('#addImageMode').removeClass('btn-outline-primary btn-outline-danger btn-outline-success').addClass('btn-outline-info');
+    
+    // Show active mode and its controls
+    if(activeMode === 'draw') {
+      $('#drawMode').removeClass('btn-outline-primary').addClass('btn-primary');
+      $('#drawControls').addClass('show');
+    }
+    if(activeMode === 'erase') {
+      $('#eraseMode').removeClass('btn-outline-danger').addClass('btn-danger');
+    }
+    if(activeMode === 'text') {
+      $('#addTextMode').removeClass('btn-outline-success').addClass('btn-success');
+      $('#textControls').addClass('show');
+    }
+    if(activeMode === 'image') {
+      $('#addImageMode').removeClass('btn-outline-info').addClass('btn-info');
+      $('#imageControls').addClass('show');
+    }
+    
+    // Update cursor
+    $('.drawing-canvas').css('cursor', 
+      activeMode === 'draw' ? 'crosshair' : 
+      activeMode === 'erase' ? 'not-allowed' : 
+      activeMode === 'text' ? 'text' : 
+      activeMode === 'image' ? 'copy' : 'default'
+    );
+  }
+
+  
+  // Handle control changes
+  $('#drawColorInput').on('input', function() {
+    currentDrawColor = $(this).val();
+  });
+
+  $('#drawSizeInput').on('input', function() {
+    currentDrawSize = parseInt($(this).val());
+    $('#drawSizeDisplay').text(currentDrawSize + 'px');
+  });
+
+  $('#textColorInput').on('input', function() {
+    currentTextColor = $(this).val();
+  });
+
+  $('#textSizeInput').on('input', function() {
+    currentTextSize = parseInt($(this).val());
+    $('#textSizeDisplay').text(currentTextSize + 'px');
+  });
+
+  $('#fileInput').on('change', function(){
+    const file = this.files[0];
+    if(!file) return;
+    
+    if(file.type !== 'application/pdf'){
+      showError('Please select a valid PDF file.');
+      return;
+    }
+    
+    $('#pdfContainer').html('<div class="d-flex justify-content-center"><div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div></div><p class="mt-2 text-muted">Loading PDF...</p>');
+    
+    const reader = new FileReader();
+    reader.onload = function(){
+      try {
+        const typedarray = new Uint8Array(this.result);
+        pdfjsLib.getDocument(typedarray).promise.then(pdf => {
+          pdfDoc = pdf;
+          drawingData = {};
+          textData = {};
+          imageData = {};
+          $('#pdfContainer').empty();
+          $('#errorContainer').empty();
+          
+          for(let i = 1; i <= pdf.numPages; i++){
+            renderPage(i);
+          }
+        }).catch(error => {
+          console.error('PDF loading error:', error);
+          showError('Failed to load PDF. Please ensure the file is not corrupted.');
+        });
+      } catch(error) {
+        console.error('File reading error:', error);
+        showError('Failed to read the file. Please try again.');
+      }
+    };
+    
+    reader.onerror = function() {
+      showError('Failed to read the file. Please try again.');
+    };
+    
+    reader.readAsArrayBuffer(file);
+  });
+
+  function renderPage(num){
+    pdfDoc.getPage(num).then(page => {
+      const viewport = page.getViewport({scale: scale});
+      const $pageContainer = $('<div class="page-container mb-3 mb-md-4"></div>');
+      const $pdfCanvas = $('<canvas class="pdf-canvas"></canvas>').attr("id", "pdfCanvas" + num);
+      const $drawCanvas = $('<canvas class="drawing-canvas"></canvas>').attr("id", "drawCanvas" + num);
+
+      $pdfCanvas[0].width = viewport.width;
+      $pdfCanvas[0].height = viewport.height;
+      $drawCanvas[0].width = viewport.width;
+      $drawCanvas[0].height = viewport.height;
+
+      $pageContainer.css({
+        width: viewport.width + 'px', 
+        height: viewport.height + 'px'
+      });
+      
+      $pageContainer.append($pdfCanvas).append($drawCanvas);
+      $('#pdfContainer').append($pageContainer);
+
+      const renderContext = {
+        canvasContext: $pdfCanvas[0].getContext('2d'),
+        viewport: viewport
+      };
+      
+      page.render(renderContext).promise.then(() => {
+        initDrawing($drawCanvas[0], num);
+        initTextAdding($pageContainer, $drawCanvas[0], num);
+        initImageAdding($pageContainer, $drawCanvas[0], num);
+        
+        if(drawingData[num]) {
+          redrawPage($drawCanvas[0], num);
+        }
+        if(textData[num]) {
+          restoreTextElements($pageContainer, $drawCanvas[0], num);
+        }
+        if(imageData[num]) {
+          restoreImageElements($pageContainer, $drawCanvas[0], num);
+        }
+      });
+    }).catch(error => {
+      console.error('Page rendering error:', error);
+      showError(`Failed to render page ${num}.`);
+    });
+  }
+
+  function initDrawing(drawCanvas, pageNum){
+    $(drawCanvas).off();
+    
+    $(drawCanvas).on('mousedown', e => {
+      e.preventDefault();
+      // Deselect any selected image
+      $('.image-wrapper').removeClass('selected');
+      selectedImage = null;
+      
+      if(activeMode === 'draw'){
+        drawing = true;
+        currentLine = {
+          color: currentDrawColor, 
+          width: currentDrawSize, 
+          points: []
+        };
+        addPoint(e, drawCanvas, currentLine);
+      } else if(activeMode === 'erase'){
+        eraseAt(e, drawCanvas, pageNum);
+      }
+    });
+    
+    $(drawCanvas).on('mousemove', e => {
+      if(drawing && activeMode === 'draw' && currentLine){
+        addPoint(e, drawCanvas, currentLine);
+        redrawPage(drawCanvas, pageNum);
+      } else if(activeMode === 'erase'){
+        eraseAt(e, drawCanvas, pageNum);
+      }
+    });
+    
+    $(drawCanvas).on('mouseup mouseleave', () => {
+      if(drawing && currentLine && currentLine.points.length > 0){
+        if(!drawingData[pageNum]) drawingData[pageNum] = [];
+        drawingData[pageNum].push(currentLine);
+      }
+      drawing = false;
+      currentLine = null;
+    });
+  }
+
+  function addPoint(e, canvas, line){
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / canvas.width;
+    const y = (e.clientY - rect.top) / canvas.height;
+    line.points.push({x: x, y: y});
+  }
+
+  function eraseAt(e, canvas, pageNum){
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / canvas.width;
+    const y = (e.clientY - rect.top) / canvas.height;
+    
+    const eraseRadius = 0.02;
+    const initialLength = (drawingData[pageNum] || []).length;
+    
+    drawingData[pageNum] = (drawingData[pageNum] || []).filter(line =>
+      !line.points.some(p => 
+        Math.abs(p.x - x) < eraseRadius && Math.abs(p.y - y) < eraseRadius
+      )
+    );
+    
+    if((drawingData[pageNum] || []).length < initialLength) {
+      redrawPage(canvas, pageNum);
+    }
+  }
+
+  function redrawPage(canvas, pageNum){
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    (drawingData[pageNum] || []).forEach(line => {
+      if(line.points.length > 1) {
+        ctx.beginPath();
+        ctx.strokeStyle = line.color;
+        ctx.lineWidth = line.width * scale;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        
+        line.points.forEach((p, i) => {
+          const x = p.x * canvas.width;
+          const y = p.y * canvas.height;
+          if(i === 0) {
+            ctx.moveTo(x, y);
+          } else {
+            ctx.lineTo(x, y);
+          }
+        });
+        ctx.stroke();
+      }
+    });
+    
+    if(currentLine && currentLine.points.length > 0) {
+      ctx.beginPath();
+      ctx.strokeStyle = currentLine.color;
+      ctx.lineWidth = currentLine.width * scale;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      
+      currentLine.points.forEach((p, i) => {
+        const x = p.x * canvas.width;
+        const y = p.y * canvas.height;
+        if(i === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+    }
+  }
+
+  function initTextAdding($pageContainer, canvas, pageNum){
+    $pageContainer.off('click.textmode');
+    
+    $pageContainer.on('click.textmode', function(e){
+      if(activeMode === 'text' && e.target === canvas){
+        const rect = canvas.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / canvas.width;
+        const y = (e.clientY - rect.top) / canvas.height;
+
+        createTextElement($pageContainer, canvas, pageNum, x, y);
+        activeMode = null;
+        updateToolbarUI();
+      }
+    });
+  }
+
+  function initImageAdding($pageContainer, canvas, pageNum){
+    $pageContainer.off('click.imagemode');
+    
+    $pageContainer.on('click.imagemode', function(e){
+      if(activeMode === 'image' && e.target === canvas){
+        const fileInput = document.getElementById('imageInput');
+        if(fileInput.files.length > 0) {
+          const rect = canvas.getBoundingClientRect();
+          const x = (e.clientX - rect.left) / canvas.width;
+          const y = (e.clientY - rect.top) / canvas.height;
+
+          createImageElement($pageContainer, canvas, pageNum, x, y, fileInput.files[0]);
+          activeMode = null;
+          updateToolbarUI();
+        } else {
+          showError('Please select an image file first.');
+        }
+      }
+    });
+  }
+
+  function createTextElement($pageContainer, canvas, pageNum, x, y) {
+    const scaledFontSize = currentTextSize * scale;
+    
+    const $wrapper = $('<div class="text-wrapper"></div>')
+      .css({
+        left: x * canvas.width + 'px', 
+        top: y * canvas.height + 'px'
+      });
+      
+    const $deleteBtn = $('<button class="btn btn-danger delete-btn" type="button"><i class="bi bi-trash"></i></button>');
+    const $textEl = $('<div class="draggable-text empty"></div>')
+      .attr('data-placeholder', 'Type text here')
+      .css({
+        color: currentTextColor, 
+        fontSize: scaledFontSize + 'px'
+      })
+      .text('');
+
+    $textEl.attr('contentEditable', false);
+    
+    $textEl.on('dblclick', () => {
+      $textEl.attr('contentEditable', true).focus();
+      const range = document.createRange();
+      range.selectNodeContents($textEl[0]);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+    
+    $textEl.on('blur keydown', (e) => {
+      if(e.type === 'keydown' && e.key !== 'Enter') return;
+      if(e.type === 'keydown' && e.key === 'Enter') {
+        e.preventDefault();
+        $textEl.blur();
+        return;
+      }
+      
+      $textEl.attr('contentEditable', false);
+      $textEl.toggleClass('empty', !$textEl.text().trim());
+      
+      const textItem = textData[pageNum]?.find(t => t.el[0] === $textEl[0]);
+      if(textItem) {
+        textItem.text = $textEl.text();
+      }
+    });
+    
+    $textEl.on('input', () => {
+      $textEl.toggleClass('empty', !$textEl.text().trim());
+    });
+
+    $deleteBtn.on('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      $wrapper.remove();
+      if(textData[pageNum]) {
+        textData[pageNum] = textData[pageNum].filter(t => t.el[0] !== $textEl[0]);
+      }
+    });
+
+    $wrapper.append($textEl).append($deleteBtn).appendTo($pageContainer);
+
+    if(!textData[pageNum]) textData[pageNum] = [];
+    textData[pageNum].push({
+      el: $textEl, 
+      wrapper: $wrapper, 
+      x: x, 
+      y: y, 
+      color: currentTextColor, 
+      fontSize: currentTextSize,
+      text: ''
+    });
+
+    makeDraggable($wrapper, $textEl, canvas, pageNum, 'text');
+    
+    setTimeout(() => $textEl.trigger('dblclick'), 100);
+  }
+
+  function createImageElement($pageContainer, canvas, pageNum, x, y, file) {
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const $wrapper = $('<div class="image-wrapper"></div>')
+        .css({
+          left: x * canvas.width + 'px', 
+          top: y * canvas.height + 'px'
+        });
+        
+      const $deleteBtn = $('<button class="btn btn-danger delete-btn" type="button">×</button>');
+      const $resizeHandle = $('<div class="resize-handle"></div>');
+      const $imgEl = $('<img class="draggable-image">')
+        .attr('src', e.target.result)
+        .css({
+          width: 100 * scale + 'px',
+          height: 'auto'
+        });
+
+      $deleteBtn.on('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        $wrapper.remove();
+        if(imageData[pageNum]) {
+          imageData[pageNum] = imageData[pageNum].filter(img => img.el[0] !== $imgEl[0]);
+        }
+      });
+
+      // Image selection
+      $imgEl.on('click', (e) => {
+        e.stopPropagation();
+        $('.image-wrapper').removeClass('selected');
+        $wrapper.addClass('selected');
+        selectedImage = $wrapper;
+      });
+
+      $wrapper.append($imgEl).append($resizeHandle).append($deleteBtn).appendTo($pageContainer);
+
+      if(!imageData[pageNum]) imageData[pageNum] = [];
+      imageData[pageNum].push({
+        el: $imgEl, 
+        wrapper: $wrapper, 
+        x: x, 
+        y: y, 
+        src: e.target.result,
+        width: 100,
+        height: 'auto'
+      });
+
+      makeDraggable($wrapper, $imgEl, canvas, pageNum, 'image');
+      makeResizable($wrapper, $imgEl, $resizeHandle, canvas, pageNum);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function makeResizable($wrapper, $imgEl, $resizeHandle, canvas, pageNum) {
+    let resizing = false;
+    let startX, startY, startWidth, startHeight;
+
+    $resizeHandle.on('mousedown', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      resizing = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      startWidth = $imgEl.width();
+      startHeight = $imgEl.height();
+    });
+
+    $(document).on('mousemove', function(e) {
+      if (resizing) {
+        const deltaX = e.clientX - startX;
+        const deltaY = e.clientY - startY;
+        const newWidth = Math.max(20, startWidth + deltaX);
+        const newHeight = Math.max(20, startHeight + deltaY);
+        
+        $imgEl.css({
+          width: newWidth + 'px',
+          height: newHeight + 'px'
+        });
+
+        // Update stored dimensions
+        const imageItem = imageData[pageNum]?.find(img => img.el[0] === $imgEl[0]);
+        if(imageItem) {
+          imageItem.width = newWidth / scale;
+          imageItem.height = newHeight / scale;
+        }
+      }
+    });
+
+    $(document).on('mouseup', function() {
+      resizing = false;
+    });
+  }
+
+  function restoreTextElements($pageContainer, canvas, pageNum) {
+    if(!textData[pageNum]) return;
+    
+    textData[pageNum].forEach(textItem => {
+      const scaledFontSize = textItem.fontSize * scale;
+      
+      const $wrapper = $('<div class="text-wrapper"></div>')
+        .css({
+          left: textItem.x * canvas.width + 'px', 
+          top: textItem.y * canvas.height + 'px'
+        });
+        
+      const $deleteBtn = $('<button class="btn btn-danger delete-btn" type="button">×</button>');
+      const $textEl = $('<div class="draggable-text"></div>')
+        .attr('data-placeholder', 'Type text here')
+        .css({
+          color: textItem.color, 
+          fontSize: scaledFontSize + 'px'
+        })
+        .text(textItem.text || '');
+
+      $textEl.toggleClass('empty', !$textEl.text().trim());
+      
+      $textEl.attr('contentEditable', false);
+      $textEl.on('dblclick', () => {
+        $textEl.attr('contentEditable', true).focus();
+      });
+      
+      $textEl.on('blur keydown', (e) => {
+        if(e.type === 'keydown' && e.key !== 'Enter') return;
+        if(e.type === 'keydown' && e.key === 'Enter') {
+          e.preventDefault();
+          $textEl.blur();
+          return;
+        }
+        
+        $textEl.attr('contentEditable', false);
+        $textEl.toggleClass('empty', !$textEl.text().trim());
+        textItem.text = $textEl.text();
+      });
+
+      $deleteBtn.on('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        $wrapper.remove();
+        textData[pageNum] = textData[pageNum].filter(t => t.el[0] !== $textEl[0]);
+      });
+
+      $wrapper.append($textEl).append($deleteBtn).appendTo($pageContainer);
+      
+      textItem.el = $textEl;
+      textItem.wrapper = $wrapper;
+      
+      makeDraggable($wrapper, $textEl, canvas, pageNum, 'text');
+    });
+  }
+
+  function restoreImageElements($pageContainer, canvas, pageNum) {
+    if(!imageData[pageNum]) return;
+    
+    imageData[pageNum].forEach(imageItem => {
+      const scaledWidth = imageItem.width * scale;
+      const scaledHeight = imageItem.height === 'auto' ? 'auto' : imageItem.height * scale;
+      
+      const $wrapper = $('<div class="image-wrapper"></div>')
+        .css({
+          left: imageItem.x * canvas.width + 'px', 
+          top: imageItem.y * canvas.height + 'px'
+        });
+        
+      const $deleteBtn = $('<button class="btn btn-danger delete-btn" type="button">×</button>');
+      const $resizeHandle = $('<div class="resize-handle"></div>');
+      const $imgEl = $('<img class="draggable-image">')
+        .attr('src', imageItem.src)
+        .css({
+          width: scaledWidth + 'px',
+          height: scaledHeight === 'auto' ? 'auto' : scaledHeight + 'px'
+        });
+
+      $deleteBtn.on('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        $wrapper.remove();
+        imageData[pageNum] = imageData[pageNum].filter(img => img.el[0] !== $imgEl[0]);
+      });
+
+      // Image selection
+      $imgEl.on('click', (e) => {
+        e.stopPropagation();
+        $('.image-wrapper').removeClass('selected');
+        $wrapper.addClass('selected');
+        selectedImage = $wrapper;
+      });
+
+      $wrapper.append($imgEl).append($resizeHandle).append($deleteBtn).appendTo($pageContainer);
+      
+      imageItem.el = $imgEl;
+      imageItem.wrapper = $wrapper;
+      
+      makeDraggable($wrapper, $imgEl, canvas, pageNum, 'image');
+      makeResizable($wrapper, $imgEl, $resizeHandle, canvas, pageNum);
+    });
+  }
+
+  function makeDraggable($wrapper, $el, canvas, pageNum, type){
+    let offsetX, offsetY, dragging = false;
+    
+    $wrapper.off('mousedown.drag');
+    
+    $wrapper.on('mousedown.drag', function(e){
+      if(e.target.tagName === 'BUTTON' || e.target.classList.contains('resize-handle') || (type === 'text' && $el.attr('contentEditable') === 'true')) return;
+      
+      dragging = true;
+      const rect = canvas.getBoundingClientRect();
+      offsetX = e.clientX - rect.left - $wrapper.position().left;
+      offsetY = e.clientY - rect.top - $wrapper.position().top;
+      e.preventDefault();
+    });
+    
+    $(document).on('mousemove.drag' + pageNum, function(e){
+      if(dragging){
+        const rect = canvas.getBoundingClientRect();
+        let newX = (e.clientX - rect.left - offsetX) / canvas.width;
+        let newY = (e.clientY - rect.top - offsetY) / canvas.height;
+        
+        newX = Math.max(0, Math.min(1, newX));
+        newY = Math.max(0, Math.min(1, newY));
+        
+        $wrapper.css({
+          left: newX * canvas.width + 'px', 
+          top: newY * canvas.height + 'px'
+        });
+        
+        if(type === 'text') {
+          const textItem = textData[pageNum]?.find(t => t.el[0] === $el[0]);
+          if(textItem){
+            textItem.x = newX;
+            textItem.y = newY;
+          }
+        } else if(type === 'image') {
+          const imageItem = imageData[pageNum]?.find(img => img.el[0] === $el[0]);
+          if(imageItem){
+            imageItem.x = newX;
+            imageItem.y = newY;
+          }
+        }
+      }
+    });
+    
+    $(document).on('mouseup.drag' + pageNum, () => {
+      dragging = false;
+    });
+  }
+
+  $('#drawMode').click((e) => {
+    e.stopPropagation();
+    activeMode = activeMode === 'draw' ? null : 'draw';
+    updateToolbarUI();
+  });
+  
+  $('#eraseMode').click((e) => {
+    e.stopPropagation();
+    activeMode = activeMode === 'erase' ? null : 'erase';
+    updateToolbarUI();
+  });
+  
+  $('#addTextMode').click((e) => {
+    e.stopPropagation();
+    activeMode = activeMode === 'text' ? null : 'text';
+    updateToolbarUI();
+  });
+
+  $('#addImageMode').click((e) => {
+    e.stopPropagation();
+    activeMode = activeMode === 'image' ? null : 'image';
+    updateToolbarUI();
+  });
+
+  $('#clearCanvas').click(() => {
+    if(confirm('Are you sure you want to clear all annotations? This action cannot be undone.')) {
+      drawingData = {};
+      textData = {};
+      imageData = {};
+      $('.drawing-canvas').each(function(){
+        this.getContext('2d').clearRect(0, 0, this.width, this.height);
+      });
+      $('.text-wrapper, .image-wrapper').remove();
+    }
+  });
+
+  $('#zoomIn').click(() => {
+    scale = Math.min(scale + 0.1, 3.0);
+    reloadPages();
+  });
+  
+  $('#zoomOut').click(() => {
+    if(scale > 0.3){
+      scale = Math.max(scale - 0.1, 0.3);
+      reloadPages();
+    }
+  });
+  
+  function reloadPages(){
+    if(!pdfDoc) return;
+    
+    $('#pdfContainer').empty();
+    for(let i = 1; i <= pdfDoc.numPages; i++){
+      renderPage(i);
+    }
+    $('#zoomValue').text(Math.round(scale * 100) + '%');
+  }
+
+  $('#exportPdf').click(() => {
+    if(!pdfDoc) {
+      showError('No PDF loaded to export.');
+      return;
+    }
+    
+    try {
+      const { jsPDF } = window.jspdf;
+      let pdf = null;
+      
+      $('#pdfContainer .page-container').each(function(index){
+        const pdfCanvas = $(this).find('.pdf-canvas')[0];
+        const pageNum = index + 1;
+        
+        if(!pdf){
+          pdf = new jsPDF({
+            unit: 'px',
+            format: [pdfCanvas.width, pdfCanvas.height]
+          });
+        } else {
+          pdf.addPage([pdfCanvas.width, pdfCanvas.height]);
+          pdf.setPage(index + 1);
+        }
+        
+        const imgData = pdfCanvas.toDataURL('image/png');
+        pdf.addImage(imgData, 'PNG', 0, 0, pdfCanvas.width, pdfCanvas.height);
+
+        (drawingData[pageNum] || []).forEach(line => {
+          if(line.points.length > 1) {
+            pdf.setDrawColor(line.color);
+            pdf.setLineWidth(line.width);
+            
+            for(let i = 1; i < line.points.length; i++){
+              const p1 = line.points[i-1];
+              const p2 = line.points[i];
+              pdf.line(
+                p1.x * pdfCanvas.width, p1.y * pdfCanvas.height,
+                p2.x * pdfCanvas.width, p2.y * pdfCanvas.height
+              );
+            }
+          }
+        });
+        
+        (textData[pageNum] || []).forEach(textItem => {
+          if(textItem.text && textItem.text.trim()) {
+            pdf.setFontSize(textItem.fontSize);
+            pdf.setTextColor(textItem.color);
+            pdf.text(
+              textItem.text,
+              textItem.x * pdfCanvas.width,
+              textItem.y * pdfCanvas.height + textItem.fontSize
+            );
+          }
+        });
+
+        (imageData[pageNum] || []).forEach(imageItem => {
+          if(imageItem.src) {
+            const imgWidth = imageItem.width;
+            const imgHeight = imageItem.height === 'auto' ? imgWidth * 0.75 : imageItem.height;
+            pdf.addImage(
+              imageItem.src, 'JPEG',
+              imageItem.x * pdfCanvas.width,
+              imageItem.y * pdfCanvas.height,
+              imgWidth, imgHeight
+            );
+          }
+        });
+      });
+      
+      if(pdf) {
+        pdf.save('annotated-document.pdf');
+      }
+    } catch(error) {
+      console.error('Export error:', error);
+      showError('Failed to export PDF. Please try again.');
+    }
+  });
+
+  // Initialize everything
+  updateToolbarUI();
+  
+  $(window).on('beforeunload', () => {
+    $(document).off('.drag');
+  });
+});
+</script>
+</body>
+</html>
